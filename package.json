@@ -1,6 +1,6 @@
 {
   "name": "workspace2mqtt",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Interface between a Google Workspace (or Gmail) account and MQTT: new mail over IMAP IDLE and calendar changes, as they happen",
   "type": "module",
   "main": "index.js",

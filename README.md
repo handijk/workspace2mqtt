@@ -24,7 +24,8 @@ With the default name `workspace`:
 | `workspace/status/calendar/<key>`     | yes      | `{key, id, horizon_days, events: [...]}`, the upcoming events of that calendar                                                                                                        |
 | `workspace/status/calendar/change`    | no       | `{type: created \| updated \| cancelled, event, first_run}`                                                                                                                           |
 | `workspace/status/calendar/calendars` | yes      | the followed calendars                                                                                                                                                                |
-| `workspace/status/calendar/online`    | yes      | the last read worked                                                                                                                                                                  |
+| `workspace/status/calendar/online`    | yes      | the last poll worked                                                                                                                                                                  |
+| `workspace/status/calendar/error`     | yes      | why it did not (a refused token stops the feed)                                                                                                                                       |
 
 Payloads are `{val, ts, lc}` JSON unless `--no-json-payloads`.
 
@@ -35,6 +36,11 @@ Payloads are `{val, ts, lc}` JSON unless `--no-json-payloads`.
 - The first start begins at the current end of the inbox and emits every event in the calendar
   horizon once, marked `first_run`. After that the cursor and the snapshot in `--data-dir` make a
   restart replay nothing and skip nothing.
+- `mail/message` and `calendar/change` are events, not retained. While the broker is away a new
+  message or a change is held (the cursor and the snapshot stay where they are) and published
+  when the connection is back. A consumer that is not subscribed at that moment misses it.
+- A calendar change is published before the snapshot moves past it. When the snapshot cannot be
+  stored, `calendar/online` goes false with the reason, and a restart publishes that change again.
 
 Commands:
 

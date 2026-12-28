@@ -144,3 +144,40 @@ test('a rejected login says so and does not retry', async () => {
     assert.equal(feed.timers.size, 0, 'no reconnect scheduled');
     await feed.stop();
 });
+
+test('a message nobody can take is held: the cursor stays, the next check passes it on once', async () => {
+    const box = inbox(1);
+    const store = new MemoryStore();
+    const warnings = [];
+    let client;
+    const feed = new MailFeed({
+        address: 'rikkie@handijk.nl',
+        store,
+        log: {...log, warn: (m) => warnings.push(m)},
+        createClient: () => (client = new FakeImap(box)),
+    });
+    let taken = true;
+    feed.deliverable = () => taken;
+    const messages = [];
+    const summaries = [];
+    feed.on('message', (m) => messages.push(m.uid));
+    feed.on('inbox', (s) => summaries.push(s));
+    await feed.connect();
+
+    taken = false;
+    box.messages.push({uid: 2, subject: 'new 2', seen: false}, {uid: 3, subject: 'new 3', seen: false});
+    client.mailbox.exists = 3;
+    await feed.checkNew();
+    assert.deepEqual(messages, []);
+    assert.equal(store.get('mail-cursor').last_uid, 1);
+    assert.deepEqual(warnings, ['uid 2 held: nobody can take it now; the next check passes it on']);
+    assert.equal(summaries.at(-1).unread, 2, 'the retained summary still follows the inbox');
+
+    taken = true;
+    await feed.checkNew();
+    assert.deepEqual(messages, [2, 3]);
+    assert.equal(store.get('mail-cursor').last_uid, 3);
+    await feed.checkNew();
+    assert.deepEqual(messages, [2, 3], 'nothing twice');
+    await feed.stop();
+});

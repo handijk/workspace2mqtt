@@ -33,6 +33,7 @@ const adapter = createAdapter({
         calendars: withCalendar ? calendars.map((c) => c.key) : [],
     }),
     onSet: (parts, value) => bridge.handleSet(parts, value),
+    onMqttConnect: () => bridge.onMqttConnect(),
     onShutdown: () => bridge.stop(),
 });
 

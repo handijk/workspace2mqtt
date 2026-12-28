@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.1
+
+### Fixed
+
+- A new message or a calendar change that arrived while the MQTT connection was away was lost:
+  the event is not retained, and the cursor and the snapshot moved past it. The feeds now hold
+  it (cursor and snapshot stay) and publish it when the connection is back, also when a feed was
+  up before the first connection.
+- A calendar poll that failed outside a calendar read (the snapshot could not be stored, a stored
+  file of the wrong shape) left no line, kept `calendar/online` true and never published the
+  changes of that poll. The failure is now logged, `calendar/online` goes false with the reason
+  in `calendar/error` (a changed reason too), and a change is published before the snapshot moves
+  past it: a snapshot that cannot be stored costs a repeat after a restart, not a change.
+
 ## 0.1.0
 
 ### Added
