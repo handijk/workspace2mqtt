@@ -1,6 +1,6 @@
 {
   "name": "workspace2mqtt",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Interface between a Google Workspace (or Gmail) account and MQTT: new mail over IMAP IDLE and calendar changes, as they happen",
   "type": "module",
   "main": "index.js",
@@ -63,6 +63,7 @@
     "eslint": "^9.0.0",
     "eslint-config-prettier": "^10.0.0",
     "globals": "^16.0.0",
+    "mqtt-packet": "^9.0.2",
     "prettier": "^3.0.0"
   }
 }

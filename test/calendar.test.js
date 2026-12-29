@@ -37,7 +37,12 @@ test('a read against the last one: created, updated, cancelled, and the ones tha
     );
 });
 
-function fakeGoogle({events = {}, refuse = false} = {}) {
+/**
+ * Google as the feed meets it. An event list says what it is (`kind`, Calendar API v3 schema
+ * "Events"). `broken` gives a calendar another answer: a number is an error status, anything
+ * else is the body of a 200.
+ */
+function fakeGoogle({events = {}, refuse = false, broken = {}} = {}) {
     const calls = [];
     const fetch = async (url) => {
         calls.push(String(url).split('?')[0]);
@@ -46,7 +51,10 @@ function fakeGoogle({events = {}, refuse = false} = {}) {
             return new Response(JSON.stringify({access_token: 't', expires_in: 3600}));
         }
         const id = decodeURIComponent(String(url).match(/calendars\/([^/]+)\/events/)[1]);
-        return new Response(JSON.stringify({items: events[id] ?? []}));
+        if (typeof broken[id] === 'number')
+            return new Response(JSON.stringify({error: {message: 'Not Found'}}), {status: broken[id]});
+        if (id in broken) return new Response(JSON.stringify(broken[id]));
+        return new Response(JSON.stringify({kind: 'calendar#events', items: events[id] ?? []}));
     };
     return {fetch, calls};
 }
@@ -212,4 +220,82 @@ test('a change nobody can take is held, the snapshot with it, until somebody can
     assert.deepEqual(store.get('calendar-snapshot'), {primary: {x: '2'}});
     await feed.poll();
     assert.equal(changes.length, 2, 'nothing twice');
+});
+
+function two(store = new MemoryStore(), logger = log) {
+    const feed = new CalendarFeed({
+        oauth: {client_id: 'i', client_secret: 's', refresh_token: 'r'},
+        calendars: [
+            {key: 'agent', id: 'primary'},
+            {key: 'family', id: 'fam'},
+        ],
+        store,
+        log: logger,
+        fetch: fakeGoogle().fetch,
+    });
+    const seen = {changes: [], published: [], states: []};
+    feed.on('change', (c) => seen.changes.push(`${c.type} ${c.event.calendar}:${c.event.id}`));
+    feed.on('calendar', (c) => seen.published.push(`${c.key}:${c.events.map((e) => e.id).join(',')}`));
+    feed.on('online', () => seen.states.push('online'));
+    feed.on('offline', (why) => seen.states.push(`offline: ${why}`));
+    return {feed, seen};
+}
+
+test('one calendar of several that cannot be read: the others go on, the feed is offline and names it', async () => {
+    const {feed, seen} = two();
+    feed.fetch = fakeGoogle({events: {primary: [item('a', '1')], fam: [item('f', '1')]}}).fetch;
+    await feed.poll();
+    assert.deepEqual(seen.states, ['online']);
+
+    // The family calendar is unshared; the agent's own gets a new appointment.
+    seen.changes.length = 0;
+    seen.published.length = 0;
+    feed.fetch = fakeGoogle({events: {primary: [item('a', '1'), item('b', '1')]}, broken: {fam: 404}}).fetch;
+    await feed.poll();
+    assert.deepEqual(seen.changes, ['created agent:b'], 'nothing of the unread calendar is announced as cancelled');
+    assert.deepEqual(seen.published, ['agent:a,b']);
+    assert.deepEqual(seen.states.slice(1), [
+        'offline: family: Google Calendar GET /calendars/fam/events: 404 Not Found (the other calendar was read)',
+    ]);
+    await assert.rejects(feed.refresh(), /family: .*404 Not Found/, 'somebody who asks for a read hears it');
+
+    // Shared again.
+    feed.fetch = fakeGoogle({events: {primary: [item('a', '1'), item('b', '1')], fam: [item('f', '1')]}}).fetch;
+    await feed.refresh();
+    assert.equal(seen.states.at(-1), 'online');
+    assert.deepEqual(seen.changes, ['created agent:b'], 'and its events were never lost or repeated');
+});
+
+test('a 200 that is not an event list is a failed read, not an empty calendar', async () => {
+    const {feed, seen} = two();
+    feed.fetch = fakeGoogle({events: {primary: [item('a', '1')], fam: [item('f', '1')]}}).fetch;
+    await feed.poll();
+    seen.changes.length = 0;
+
+    feed.fetch = fakeGoogle({events: {primary: [item('a', '1')]}, broken: {fam: {error: 'try later'}}}).fetch;
+    await feed.poll();
+    assert.deepEqual(seen.changes, [], 'no event is announced as cancelled');
+    assert.match(
+        seen.states.at(-1),
+        /^offline: family: Google Calendar answered fam with something that is not an event list/,
+    );
+
+    // An event list without `items` is an empty one; only then are its events gone.
+    feed.fetch = fakeGoogle({events: {primary: [item('a', '1')]}, broken: {fam: {kind: 'calendar#events'}}}).fetch;
+    await feed.poll();
+    assert.deepEqual(seen.changes, ['cancelled family:f']);
+    assert.equal(seen.states.at(-1), 'online');
+});
+
+test('a read somebody asked for on a feed whose token was refused fails with that reason', async () => {
+    const {feed, seen} = two();
+    feed.fetch = fakeGoogle({refuse: true}).fetch;
+    await assert.rejects(feed.refresh(), /^Error: token refused: Google refused the refresh token \(invalid_grant\)$/);
+    assert.deepEqual(seen.states, ['offline: token refused: Google refused the refresh token (invalid_grant)']);
+    const calls = fakeGoogle({refuse: true});
+    feed.fetch = calls.fetch;
+    await assert.rejects(feed.refresh(), /token refused/, 'and again, without asking Google');
+    assert.deepEqual(calls.calls, []);
+    await feed.poll();
+    assert.equal(seen.states.length, 1, 'the clock stays quiet about what is already shown');
 });
