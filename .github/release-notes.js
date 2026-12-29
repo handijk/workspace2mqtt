@@ -26,12 +26,17 @@ const repoUrl = (() => {
     return remote.replace(/^git@github\.com:/, 'https://github.com/').replace(/\.git$/, '');
 })();
 
+// The tag itself has to exist: a typo must not read as "the first release" below.
+git('rev-parse', '--verify', '--quiet', tag + '^{commit}');
+
 // previous tag in history (not just by name)
 let previous = '';
 try {
     previous = git('describe', '--tags', '--abbrev=0', tag + '^');
-} catch {
-    // first release
+} catch (err) {
+    // No commit or no tag before this one: the first release. Anything else is a failure, and notes
+    // that list the whole history as this release would hide it.
+    if (!/Not a valid object name|No names found|No tags can describe/.test(String(err.stderr))) throw err;
 }
 
 const range = previous ? previous + '..' + tag : tag;
@@ -90,10 +95,15 @@ function changelogSection(version) {
     let text;
     try {
         text = git('show', tag + ':CHANGELOG.md');
-    } catch {
+    } catch (err) {
+        console.error(
+            `CHANGELOG.md of ${tag} cannot be read (${String(err.message).split('\n')[0]}); taking the checkout's`,
+        );
         try {
             text = fs.readFileSync(path.join(process.cwd(), 'CHANGELOG.md'), 'utf8');
-        } catch {
+        } catch (err) {
+            if (err.code !== 'ENOENT') throw err;
+            console.error('no CHANGELOG.md: the notes get no changelog section');
             return '';
         }
     }
